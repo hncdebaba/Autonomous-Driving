@@ -186,7 +186,7 @@ git push -u origin main
 ### 问题 1：实体双系统的 D 盘"可用压缩空间"只有 70 MB
 
 - **现象**：D 盘 626 GB、可用 298 GB，压缩卷界面却只能压 70 MB。
-- **排查**：`Get-PartitionSupportedSize` 显示 D 盘下限 626.59 GB；`defrag D: /A /V` 显示空闲空间碎成 7587 块（最大连续块 16.41 GB）；用 `fsutil volume querycluster` 查卷末尾，发现被《鸣潮》的 `pakchunk44-WindowsNoEditor.pak` 占用。同时排除了页面文件、卷影副本、休眠文件、BitLocker。
+- **排查**：`Get-PartitionSupportedSize` 显示 D 盘下限 626.59 GB；`defrag D: /A /V` 显示空闲空间碎成 7587 块（最大连续块 16.41 GB）；用 `fsutil volume querycluster` 查卷末尾，发现被一个大型游戏资源文件（`pakchunk44-WindowsNoEditor.pak`）占用。同时排除了页面文件、卷影副本、休眠文件、BitLocker。
 - **原因**：NTFS「压缩卷」只能从卷末尾切走连续空闲区，且不搬移已有文件；固态硬盘上的"优化"只是 TRIM，不移动数据。
 - **解决**：改为压缩系统盘 C（`Resize-Partition` 到 256.61 GB），腾出 43.39 GB 连续空间。
 
