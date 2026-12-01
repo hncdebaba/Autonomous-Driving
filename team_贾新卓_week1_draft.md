@@ -1,6 +1,6 @@
 # Week1 实验报告
 
-> **姓名 / 队名**：张三（占位，交稿前改成自己的）
+> **姓名 / 队名**：贾新卓（第 4 组）
 > **日期**：2026-12-05
 > **实验环境**：荣耀笔记本 · Windows 11 家庭版（26200）· Intel Core Ultra 5 225H · 32 GB 内存 · KIOXIA 1TB NVMe
 > **虚拟机**：Oracle VirtualBox 7.2.22 · Ubuntu 20.04.6 LTS（4 核 / 16 GB / 150 GB 动态磁盘）
@@ -13,7 +13,7 @@
 |---|---|---|
 | 1 | 完成 Ubuntu 系统安装，实现启动切换 | 安装完成截图、启动菜单截图、Ubuntu 桌面截图 |
 | 2 | 安装 VSCode 并配置 C++ 环境，运行 Hello World | C++ 插件安装截图、Hello World 运行截图 |
-| 3 | 用 Markdown 编写实验报告 | `team_张三_week1_draft.md`（周五）、`team_张三_week1_final.md`（周日） |
+| 3 | 用 Markdown 编写实验报告 | `team_贾新卓_week1_draft.md`（周五）、`team_贾新卓_week1_final.md`（周日） |
 
 > 说明：课程允许用虚拟机完成，本报告记录的是虚拟机方案，并在第 3 节说明为什么放弃实体双系统。
 
@@ -157,16 +157,14 @@ g++ -g -Wall -std=c++17 hello.cpp -o hello
 ```bash
 cd ~/week1
 git init
-git config user.name  "jxz"
-git config user.email "jxz@example.com"
+git config user.name  "贾新卓"
+git config user.email "hncdebaba@users.noreply.github.com"
 git add .
 git commit -m "week1 submit"
 git branch -M main
-git remote add origin https://github.com/你的账号/你的仓库.git
+git remote add origin https://github.com/hncdebaba/Autonomous-Driving.git
 git push -u origin main
 ```
-
-> 说明：为了让虚拟机在没有 GitHub 账号的情况下也能完整跑通流程，本次把 origin 设为本机的裸仓库 `/home/jxz/repos/week1.git` 演示了 `git push`；把这条地址换成 GitHub 仓库地址后，命令与效果完全一致。
 
 > **截图 6：push 成功** ![git push](images/06-git-push.png)
 > **截图 7：提交记录** ![git log](images/07-git-log.png)
