@@ -1,9 +1,13 @@
 # Week1 实验报告
 
 > **姓名 / 队名**：贾新卓（第 4 组）
+>
 > **版本**：v1.0 初版（2026-12-02 周三提交）
+>
 > **实验环境**：荣耀笔记本 · Windows 11 家庭版（26200）· Intel Core Ultra 5 225H · 32 GB 内存 · KIOXIA 1TB NVMe
+>
 > **虚拟机**：Oracle VirtualBox 7.2.22 · Ubuntu 20.04.6 LTS（4 核 / 16 GB / 150 GB 动态磁盘）
+>
 > **进度安排**：12 月 2 日（周三）提交初版 → 12 月 3 日（周四）课堂讲解 → 12 月 4 日（周五）提交最终版
 
 ---
@@ -167,8 +171,13 @@ git remote add origin https://github.com/hncdebaba/Autonomous-Driving.git
 git push -u origin main
 ```
 
-> **截图 6：push 成功** ![git push](images/06-git-push.png)
-> **截图 7：提交记录** ![git log](images/07-git-log.png)
+> **截图 6：push 成功**
+>
+> ![git push](images/06-git-push.png)
+>
+> **截图 7：提交记录**
+>
+> ![git log](images/07-git-log.png)
 
 ---
 
