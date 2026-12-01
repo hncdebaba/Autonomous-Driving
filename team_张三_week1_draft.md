@@ -166,6 +166,8 @@ git remote add origin https://github.com/你的账号/你的仓库.git
 git push -u origin main
 ```
 
+> 说明：为了让虚拟机在没有 GitHub 账号的情况下也能完整跑通流程，本次把 origin 设为本机的裸仓库 `/home/jxz/repos/week1.git` 演示了 `git push`；把这条地址换成 GitHub 仓库地址后，命令与效果完全一致。
+
 > **截图 6：push 成功** ![git push](images/06-git-push.png)
 > **截图 7：提交记录** ![git log](images/07-git-log.png)
 
