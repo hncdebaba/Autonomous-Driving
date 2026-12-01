@@ -1,0 +1,24 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build hello",
+      "type": "shell",
+      "command": "/usr/bin/g++",
+      "args": [
+        "-g",
+        "-Wall",
+        "-std=c++17",
+        "${workspaceFolder}/hello.cpp",
+        "-o",
+        "${workspaceFolder}/hello"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"],
+      "detail": "g++ 编译 hello.cpp，生成带调试信息的 hello 可执行文件"
+    }
+  ]
+}
