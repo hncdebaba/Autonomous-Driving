@@ -2,8 +2,8 @@
 
 > **姓名 / 队名**：张三（占位，交稿前改成自己的）
 > **日期**：2026-12-05
-> **实验环境**：荣耀笔记本 · Windows 11 家庭版（26200）· Intel Core Ultra 5 225H · Intel Arc 130T 核显 · 32 GB 内存 · KIOXIA 1TB NVMe · UEFI + GPT · Secure Boot 开启 · BitLocker 关闭
-> **说明**：文中图片需用真实截图替换；标注【待补】处填入实际操作中观察到的现象与数值。
+> **实验环境**：荣耀笔记本 · Windows 11 家庭版（26200）· Intel Core Ultra 5 225H · 32 GB 内存 · KIOXIA 1TB NVMe
+> **虚拟机**：Oracle VirtualBox 7.2.22 · Ubuntu 20.04.6 LTS（4 核 / 16 GB / 150 GB 动态磁盘）
 
 ---
 
@@ -11,17 +11,19 @@
 
 | 编号 | 任务 | 交付物 |
 |---|---|---|
-| 1 | 安装 Windows 11 + Ubuntu 20.04 双系统，实现启动切换 | Ubuntu 安装过程/完成截图、双系统启动菜单截图、Ubuntu 桌面截图 |
+| 1 | 完成 Ubuntu 系统安装，实现启动切换 | 安装完成截图、启动菜单截图、Ubuntu 桌面截图 |
 | 2 | 安装 VSCode 并配置 C++ 环境，运行 Hello World | C++ 插件安装截图、Hello World 运行截图 |
 | 3 | 用 Markdown 编写实验报告 | `team_张三_week1_draft.md`（周五）、`team_张三_week1_final.md`（周日） |
+
+> 说明：课程允许用虚拟机完成，本报告记录的是虚拟机方案，并在第 3 节说明为什么放弃实体双系统。
 
 ---
 
 ## 2. 实现过程（含主要步骤与截图）
 
-### 2.1 环境确认
+### 2.1 环境确认与方案选择
 
-安装前先确认固件、分区表、安全启动、加密状态，避免装到一半才发现不兼容：
+先确认宿主机环境：
 
 ```powershell
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version
@@ -31,229 +33,132 @@ Confirm-SecureBootUEFI
 manage-bde -status C:
 ```
 
-| 项 | 结果 | 对安装的影响 |
-|---|---|---|
-| 系统 | Windows 11 家庭版 10.0.26200 | 支持 UEFI 引导 |
-| 固件 | UEFI | 只能使用 GPT + EFI 分区，不能用 MBR/Legacy |
-| 安全启动 | 开启（True） | Ubuntu 20.04 的 shim 有微软签名，可正常引导；装闭源驱动需登记 MOK |
-| BitLocker | 完全解密、保护关闭 | 不需要备份恢复密钥 |
-| 内存 | 32 GB | swap 需求不大 |
-| CPU / 显卡 | Core Ultra 5 225H / Arc 130T | 2025 年 Arrow Lake 平台，对旧内核不友好（见问题 3） |
-
-分区表（磁盘 0，954 GB）：
-
-| 分区 | 大小 | 内容 |
-|---|---|---|
-| p1 | 200 MB | EFI 系统分区（ESP），存放 Windows Boot Manager |
-| p3 | 256.61 GB | C:（Windows） |
-| p8 | **43.39 GB** | ext4，Ubuntu 根分区（后建） |
-| p4 | 626.66 GB | D:（数据盘，298.9 GB 可用） |
-| p5–p7 | 1 / 25 / 1 GB | Windows 恢复分区 |
-
-### 2.2 磁盘准备：D 盘压不动的原因排查
-
-**现象**：D 盘 626.66 GB，可用空间 298.9 GB，但在「磁盘管理 → 压缩卷」里"可用压缩空间大小"只有 **70 MB**，输入更大的值会被拒绝。
-
-**第一次尝试**：执行磁盘优化（碎片整理）。没有改善。
-
-复盘时理解了原因：Windows 11 在 NVMe 固态上把"优化"实现为 **TRIM**，只通知闪存哪些块可回收，**不移动文件**；而"压缩卷"的可压缩量取决于**卷末尾最后一个已分配簇**的位置，两者是两件事。
-
-**第二步：定位根因。** 用管理员权限查各卷的可压缩下限：
-
-```powershell
-Get-PartitionSupportedSize -DriveLetter C   # SizeMin = 256.61 GB
-Get-PartitionSupportedSize -DriveLetter D   # SizeMin = 626.59 GB → 只能压 70 MB
-```
-
-再逐一排除常见的"不可移动文件"：
-
-| 可疑项 | 检查命令 | 结果 |
-|---|---|---|
-| 页面文件 | `Get-CimInstance Win32_PageFileSetting` | 只在 C 盘，D 盘没有 |
-| 卷影副本/系统还原 | `vssadmin list shadowstorage` | 只有 C 盘 5.96 GB，D 盘为"找不到满足查询的项目" |
-| 休眠文件 | `powercfg /a` | 休眠已关闭 |
-| BitLocker | `manage-bde -status D:` | 未加密 |
-
-`defrag D: /A /V` 给出的关键线索：**空闲空间有 7587 块，最大连续块仅 16.41 GB**，说明空闲被"打散"，不在卷尾。
-
-最后用 `fsutil` 直接查卷末尾的簇归谁：
-
-```powershell
-# 卷共 164,274,431 个 4KB 簇，从末尾向前查
-fsutil volume querycluster D: 164224431
-# 群集 ... 被 ----D \Wuthering Waves Game\Client\Content\Paks\pakchunk44-WindowsNoEditor.pak::$DATA 使用
-```
-
-**根因**：D 盘末尾（约 626.47 GB 处）仍被《鸣潮》的 `pakchunk44-WindowsNoEditor.pak` 占用，而 Windows 原生"压缩卷"不搬移文件，只能从卷尾切走连续空闲区 → 只剩 70 MB。
-
-**方案取舍**：
-
-| 方案 | 可腾出 | 结论 |
-|---|---|---|
-| 继续压缩 D 盘 | 0 | 原生工具无解 |
-| 第三方工具压 D | 最多 100 GB | 需搬移约 90 GB 游戏数据，耗时且有断电风险 |
-| 删除《鸣潮》 | 90 GB | 代价太大 |
-| **压缩 C 盘** | **43.39 GB** | 系统盘末尾是连续空闲区，原生在线压缩即可，无需重启、不丢数据 |
-
-**最终做法**：把 C 盘压到系统允许的下限：
-
-```powershell
-$min = (Get-PartitionSupportedSize -DriveLetter C).SizeMin
-Resize-Partition -DriveLetter C -Size $min
-```
-
-执行耗时约 7 秒：
-
-| 项 | 压缩前 | 压缩后 |
-|---|---|---|
-| C: 大小 | 300 GB | 256.61 GB |
-| 未分配 | 0 | **43.39 GB（256.83 – 300.21 GB）** |
-| D: | 626.66 GB | 未动，数据完好 |
-
-> **截图 0：磁盘管理中压缩后出现的 43.39 GB 未分配空间**
-> ![压缩后的未分配空间](images/00-disk-unallocated.png)
-
-### 2.3 制作启动 U 盘
-
-用 **Ventoy** 制作（一次写入，之后直接把 ISO 拷进 U 盘即可，不用反复格式化）：
-
-1. Ventoy 安装到 57 GB 的 U 盘，生成 57.3 GB 的 exFAT 数据分区（E:）和 32 MB 的 VTOYEFI 分区（F:）。
-2. 把 `ubuntu-20.04.6-desktop-amd64.iso` 直接复制到 E: 根目录。
-
-**镜像完整性校验**（关键一步，避免装到一半报错）：
-
-```powershell
-Get-FileHash 'E:\ubuntu-20.04.6-desktop-amd64.iso' -Algorithm SHA256
-```
-
-| 项 | 值 |
+| 项 | 结果 |
 |---|---|
-| 文件大小 | 4,351,463,424 字节（4.05 GiB） |
-| 本地 SHA256 | `510ce77afcb9537f198bc7daa0e5b503b6e67aaed68146943c231baeaab94df1` |
-| 官方 SHA256 | 与上面一致（取自镜像站 `SHA256SUMS`） |
+| 系统 | Windows 11 家庭版 10.0.26200 |
+| 固件 / 分区表 | UEFI / GPT |
+| 安全启动 | 开启 |
+| BitLocker | 关闭 |
+| CPU / 显卡 | Core Ultra 5 225H / Arc 130T（2025 年 Arrow Lake 平台） |
+| 无线网卡 | Intel Wi-Fi 6E AX211（PCI `8086:7740`，CNVi 集成） |
 
-### 2.4 BIOS 与启动顺序
+最初按任务书尝试**实体双系统**，过程中遇到两个问题（详见第 3 节）：D 盘可压缩空间只有 70 MB；装好后 AX211 无线网卡在 Ubuntu 20.04 下没有驱动、无法联网。由于课程允许用虚拟机完成，最终改用 **VirtualBox + Ubuntu 20.04.6 LTS**。
 
-荣耀笔记本：开机连按 **F2** 进 BIOS，**F12** 进启动菜单。
+选择虚拟机的理由：
 
-| 项 | 设置 | 原因 |
+| 对比项 | 实体双系统 | 虚拟机 |
 |---|---|---|
-| Boot Mode | UEFI | 与 GPT 分区表匹配 |
-| Secure Boot | 开启 | Ubuntu 的 shim 有微软签名；Ventoy 首次启动需按提示登记 MOK 密钥 |
-| 启动顺序 | **USB 第一，Windows 第二** | 用 BCD 固件项调整，见下 |
+| 无线网络 | AX211 无驱动，无法上网 | 虚拟网卡，免驱，NAT 直接可用 |
+| 分区风险 | 需改物理分区表 | 全在 `disk.vdi` 文件内，不动分区 |
+| 与 Windows 传文件 | 需重启并挂载 NTFS | 共享文件夹 / SSH / 剪贴板 |
+| 快照回滚 | 不支持 | 支持 |
 
-用管理员 PowerShell 把 U 盘固件启动项提到第一位：
+### 2.2 创建虚拟机
 
-```powershell
-bcdedit /enum "{fwbootmgr}"
-bcdedit /set "{fwbootmgr}" displayorder "{934eef85-ed33-11f1-a70b-806e6f6e6963}" /addfirst
-```
-
-调整后顺序：`EFI USB Device (USB)` → `Windows Boot Manager` → 通用 USB/DVD/Network。不插 U 盘时自动跳到 Windows。
-
-安装前关闭 Windows 快速启动（否则 NTFS 带脏位，Ubuntu 无法读写 Windows 分区）：
+用 VirtualBox 命令行创建（等价于图形界面操作）：
 
 ```powershell
-powercfg /h off
-Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -Value 0
+VBoxManage createvm --name Ubuntu-20.04-Week1 --ostype Ubuntu_64 --register
+VBoxManage modifyvm Ubuntu-20.04-Week1 --memory 16384 --cpus 4 --vram 128 `
+  --graphicscontroller vmsvga --accelerate3d on `
+  --clipboard-mode bidirectional --draganddrop bidirectional `
+  --nic1 nat --natpf1 "ssh,tcp,,2222,,22" `
+  --boot1 dvd --boot2 disk
+VBoxManage createmedium disk --filename D:\VMs\Ubuntu-20.04-Week1\disk.vdi --size 153600
+VBoxManage storagectl Ubuntu-20.04-Week1 --name SATA --add sata --controller IntelAhci
+VBoxManage storageattach Ubuntu-20.04-Week1 --storagectl SATA --port 0 --device 0 --type hdd --medium D:\VMs\Ubuntu-20.04-Week1\disk.vdi
+VBoxManage storageattach Ubuntu-20.04-Week1 --storagectl SATA --port 1 --device 0 --type dvddrive --medium D:\VMs\iso\ubuntu-20.04.6-desktop-amd64.iso
 ```
 
-### 2.5 安装 Ubuntu 20.04 与分区
+| 配置 | 值 | 说明 |
+|---|---|---|
+| 内存 | 16384 MB | 宿主机 32 GB，分一半 |
+| CPU | 4 核 | 宿主机 14 核 |
+| 显存 | 128 MB，VMSVGA | 支持较高分辨率 |
+| 磁盘 | 150 GB，动态分配 | 初始很小，用多少涨多少 |
+| 网络 | NAT + 端口转发 2222→22 | 宿主机可 SSH 进虚拟机 |
 
-1. 从 U 盘启动 → Ventoy 菜单 → 选择 `ubuntu-20.04.6-desktop-amd64.iso`。
-2. 首次启动如遇 Secure Boot 提示，选择 `Enroll key from disk` → 选 VTOYEFI 分区 → `ENROLL_THIS_KEY_IN_MOKMANAGER.cer` → Continue。
-3. 先 `Try Ubuntu` 进桌面，确认显示、触摸板正常后再安装。
-4. 语言简体中文，键盘 English (US)，时区 Shanghai。
-5. **安装类型选「其他选项 / Something else」**，不使用"清除整个磁盘"。
-6. 在 43.39 GB 未分配区创建 ext4 分区并挂载 `/`，**不格式化 ESP**，只把已有的 200 MB EFI 分区挂到 `/boot/efi`。
-7. "安装启动引导器的设备"选整块硬盘 `/dev/nvme0n1`。
+**镜像校验**（避免装到一半报错）：
 
-实际分区结果（`lsblk` 验证）：
+```powershell
+Get-FileHash D:\VMs\iso\ubuntu-20.04.6-desktop-amd64.iso -Algorithm SHA256
+```
 
-| 设备 | 大小 | 文件系统 | 挂载点 |
-|---|---|---|---|
-| nvme0n1p1 | 200 MB | vfat | /boot/efi |
-| nvme0n1p3 | 256.61 GB | ntfs | （Windows C:） |
-| **nvme0n1p8** | **43.39 GB** | **ext4** | **/** |
-| nvme0n1p4 | 626.66 GB | ntfs | （Windows D:） |
+结果 `510CE77A…AAB94DF1`，与官方 `SHA256SUMS` 完全一致。
 
-> 未单独划分 swap 分区，系统使用根分区下的 swapfile；可用 `swapon --show` 确认。
+### 2.3 安装 Ubuntu 20.04
 
-### 2.6 GRUB 启动菜单
+1. 启动虚拟机，选择语言「中文（简体）」→「安装 Ubuntu」。
+2. 键盘布局 `Chinese`。
+3. 更新选项：取消「安装 Ubuntu 时下载更新」和「安装第三方软件」，加快安装。
+4. 安装类型选「**清除整个磁盘并安装 Ubuntu**」。这一步只格式化虚拟机自己的 150 GB 虚拟磁盘（`VBoxManage` 里显示为 `VBOX HARDDISK`），**不影响宿主机 C/D 盘**。
+5. 时区 `Shanghai`，创建用户 `jxz`，勾选自动登录。
+6. 等待约 15 分钟，安装完成后提示移除安装介质并重启。
 
-重启后出现 GRUB 菜单，可选 `Ubuntu` / `Windows Boot Manager` / `UEFI Firmware Settings`，两个系统都能正常进入。
-
-> **截图 1：Ubuntu 安装完成界面**
+> **截图 1：Ubuntu 安装完成**
 > ![Ubuntu 安装完成](images/01-ubuntu-install-done.png)
 
-> **截图 2：双系统启动菜单（GRUB）**
+### 2.4 启动菜单与桌面
+
+重启前把虚拟光驱卸载（`VBoxManage storageattach … --medium none`），否则会再次进入安装程序。之后正常进入 GRUB 菜单：
+
+> **截图 2：GRUB 启动菜单**
 > ![GRUB 菜单](images/02-grub-menu.png)
 
 > **截图 3：Ubuntu 桌面**
 > ![Ubuntu 桌面](images/03-ubuntu-desktop.png)
 
-### 2.7 Ubuntu 基础配置
-
-**联网**：本机无线网卡在 20.04 下无法驱动（见问题 3），改用手机 USB 网络共享临时联网。
+### 2.5 系统基础配置
 
 ```bash
-# 确认已联网
-ping -c 2 223.5.5.5
+# 换清华源并更新
+sudo sed -i 's/archive.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g; s/security.ubuntu.com/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list
+sudo apt-get update
+
+# 开发工具
+sudo apt-get install -y build-essential gdb git curl vim openssh-server
+g++ --version    # g++ 9.4.0
 ```
 
-**换源**（清华镜像，focal）：
+为了让宿主机能直接操作虚拟机，配置了 SSH 免密登录：宿主机生成 ed25519 密钥，把公钥写入虚拟机 `~/.ssh/authorized_keys`，之后用 `ssh -p 2222 jxz@127.0.0.1` 即可登录。
+
+### 2.6 VSCode 与 C++ 环境
 
 ```bash
-sudo cp /etc/apt/sources.list /etc/apt/sources.list.bak
-sudo sed -i 's|http://.*archive.ubuntu.com|https://mirrors.tuna.tsinghua.edu.cn|g; s|http://.*security.ubuntu.com|https://mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list
-sudo apt update && sudo apt upgrade -y
-```
-
-**安装常用工具**：
-
-```bash
-sudo apt install -y git vim curl build-essential gdb
-g++ --version
-```
-
-### 2.8 VSCode 安装与 C++ 环境
-
-```bash
-sudo snap install --classic code
-code --install-extension ms-vscode.cpptools
+sudo dpkg -i code.deb          # 官方 deb 包，比 snap 稳定
+code --install-extension /tmp/cpptools.vsix
 ```
 
 > **截图 4：C/C++ 插件已安装**
 > ![C++ 插件](images/04-vscode-cpp-plugin.png)
 
-工程文件（`code/` 目录）：
+工程文件放在 `~/week1/code`：
 
 | 文件 | 作用 |
 |---|---|
 | `hello.cpp` | 主程序 |
 | `.vscode/tasks.json` | `g++ -g -Wall -std=c++17` 编译任务（Ctrl+Shift+B） |
-| `.vscode/launch.json` | gdb 调试（F5） |
+| `.vscode/launch.json` | gdb 调试配置（F5） |
 | `.vscode/c_cpp_properties.json` | IntelliSense 配置 |
 
-编译运行：
+在 VSCode 集成终端里编译运行：
 
 ```bash
 cd ~/week1/code
-g++ -g hello.cpp -o hello
+g++ -g -Wall -std=c++17 hello.cpp -o hello
 ./hello
 ```
 
 > **截图 5：Hello World 运行结果**
 > ![Hello World](images/05-hello-world.png)
 
-### 2.9 Git 基本操作
+### 2.7 Git 基本操作
 
 ```bash
-git config --global user.name "你的名字"
-git config --global user.email "你的邮箱"
-
 cd ~/week1
 git init
+git config user.name  "jxz"
+git config user.email "jxz@example.com"
 git add .
 git commit -m "week1 submit"
 git branch -M main
@@ -262,45 +167,40 @@ git push -u origin main
 ```
 
 > **截图 6：push 成功** ![git push](images/06-git-push.png)
-> **截图 7：提交历史** ![git log](images/07-git-log.png)
-
-### 2.10 Markdown 报告
-
-本报告即用 Markdown 编写，覆盖标题、加粗、代码块、图片、有序/无序列表五类语法。
+> **截图 7：提交记录** ![git log](images/07-git-log.png)
 
 ---
 
 ## 3. 遇到的问题与解决方法
 
-### 问题 1：D 盘"可用压缩空间"只有 70 MB
+### 问题 1：实体双系统的 D 盘"可用压缩空间"只有 70 MB
 
-- **现象**：D 盘 298.9 GB 可用，压缩卷界面却只能压 70 MB。
-- **原因分析**：压缩量取决于卷末尾最后一个已分配簇；`defrag /A /V` 显示空闲被打散成 7587 块（最大 16.41 GB），`fsutil volume querycluster` 查到卷尾仍被《鸣潮》的 `pakchunk44-WindowsNoEditor.pak` 占用。固态上的"优化"只是 TRIM，不移动文件。
-- **解决**：改为压缩系统盘 C：`Resize-Partition` 到 256.61 GB，腾出 43.39 GB 连续未分配空间，无需重启、无数据丢失。
-- **收获**："剩余空间"不等于"可压缩空间"，限制来自卷尾的已分配簇。
+- **现象**：D 盘 626 GB、可用 298 GB，压缩卷界面却只能压 70 MB。
+- **排查**：`Get-PartitionSupportedSize` 显示 D 盘下限 626.59 GB；`defrag D: /A /V` 显示空闲空间碎成 7587 块（最大连续块 16.41 GB）；用 `fsutil volume querycluster` 查卷末尾，发现被《鸣潮》的 `pakchunk44-WindowsNoEditor.pak` 占用。同时排除了页面文件、卷影副本、休眠文件、BitLocker。
+- **原因**：NTFS「压缩卷」只能从卷末尾切走连续空闲区，且不搬移已有文件；固态硬盘上的"优化"只是 TRIM，不移动数据。
+- **解决**：改为压缩系统盘 C（`Resize-Partition` 到 256.61 GB），腾出 43.39 GB 连续空间。
 
-### 问题 2：快速启动导致 NTFS 带脏位
+### 问题 2：AX211 无线网卡在 Ubuntu 20.04 下无法使用
 
-- **现象**：Windows 关机实际是休眠，NTFS 未彻底卸载。
-- **解决**：`powercfg /h off` + `HiberbootEnabled=0`，之后 Ubuntu 可正常挂载 Windows 分区。
-
-### 问题 3：Ubuntu 20.04 无法使用无线网卡（核心问题）
-
-- **现象**：进入 Ubuntu 后设置里搜不到任何 Wi-Fi，`ip link` 只有 `lo` 和有线网卡，`dmesg | grep iwlwifi` 无输出。
+- **现象**：进入 Ubuntu 后搜不到任何 Wi-Fi，`ip link` 只有 `lo` 和有线网卡，`dmesg | grep iwlwifi` 无输出。
 - **排查**：
   ```bash
-  lspci -nnk | grep -iA3 -E 'Network|Wireless'
+  lspci -nnk | grep -iA3 Network
   # 8086:7740 Intel Wi-Fi 6E AX211，Kernel driver in use 为空
   ```
-- **原因**：AX211 是 CNVi 集成网卡（`8086:7740`），Intel 官方要求内核 **5.14+**；而这个设备 ID 直到 6.12 才被 iwlwifi 正确支持。Ubuntu 20.04 的 GA 内核为 5.4，HWE 最高 5.15，均不含该 ID 与对应固件，因此**系统内根本不会生成 wlan0**，属于内核与硬件代差，不是配置错误。
-- **临时解决**：用手机 USB 网络共享（或 USB 网卡）联网，`apt` 与 VSCode 安装不受影响。
-- **长期方案**：升级到 Ubuntu 24.04 LTS（6.14 内核，实测该网卡可用），需与课程要求确认版本。
-- **收获**：Linux 对硬件的支持是"内核版本 + 固件包"共同决定的，新硬件配旧发行版时，先查 Intel 的[内核支持表](https://www.intel.com/content/www/us/en/support/articles/000005511/wireless.html)再动手。
+- **原因**：AX211 是 CNVi 集成网卡，Intel 官方要求内核 **5.14+**，而 `8086:7740` 这个设备 ID 直到 6.12 才进入 iwlwifi。Ubuntu 20.04 的 GA 内核是 5.4、HWE 最高 5.15，均不含该 ID 和固件，所以系统里不会生成 `wlan0`。
+- **解决**：改用虚拟机方案——虚拟网卡由内核自带驱动，Wi-Fi 驱动问题不再存在。
 
-### 问题 4：安装后 GRUB 没有 Windows 项（预案）
+### 问题 3：安装界面按钮被截断
 
-- **原因**：`os-prober` 默认关闭。
-- **解决**：`sudo apt install os-prober && sudo os-prober && sudo update-grub`。
+- **现象**：安装程序在 800×600 分辨率下，底部的「继续 / 现在安装」按钮跑到屏幕外，无法点击。
+- **解决**：在安装环境里开终端执行 `xrandr -s 1024x768` 提高分辨率，按钮恢复可见；安装完成后再固定分辨率。
+
+### 问题 4：虚拟机内安装 VSCode 和 C++ 插件失败
+
+- **现象**：`snap install --classic code` 长时间无响应；`code --install-extension ms-vscode.cpptools` 报 `internalConnectMultiple` 网络错误。
+- **原因**：snap 商店与 VS Code Marketplace 的 CDN 在国内下载不稳定。
+- **解决**：宿主机下载官方 `code.deb`（280 MB）和 GitHub Release 里的 `cpptools-linux-x64.vsix`（135 MB），用 `scp` 传进虚拟机后 `dpkg -i` 与 `code --install-extension *.vsix` 离线安装。
 
 ---
 
@@ -308,39 +208,36 @@ git push -u origin main
 
 ### 4.1 知识点总结
 
-**（1）UEFI、GPT 与 ESP**
-UEFI 把引导信息放在 FAT32 的 ESP 里，以 `.efi` 文件形式存在；GPT 自带备份分区表。双系统共存的关键是多个引导文件共享同一个 ESP，由固件启动项决定进入哪个系统。
+**（1）虚拟化与 VirtualBox**
+虚拟机是共享宿主机 CPU、内存、磁盘文件的完整系统；虚拟网卡由内核内置驱动，因此不受宿主机无线网卡型号限制。NAT 模式下宿主机可通过端口转发访问虚拟机服务（本次用 2222→22 打通 SSH）。
 
 **（2）NTFS 压缩卷的边界**
-"可压缩空间"按卷尾最后一个已分配簇计算，与剩余空间总量无关。空闲碎片化或卷尾有大文件都会让可压缩量远小于预期。
+"可压缩空间"取决于卷末尾最后一个已分配簇，与剩余空间总量无关；专用工具（DiskGenius 等）能搬移数据，Windows 原生压缩不能。
 
-**（3）GRUB 启动流程**
-`UEFI → ESP 中 shimx64.efi → grubx64.efi → grub.cfg → 内核 + initrd`。GRUB 通过 `os-prober` 发现 Windows，分区变动后需 `update-grub`。
+**（3）Linux 硬件支持与内核版本**
+驱动随内核发布、固件在 `linux-firmware` 包里。硬件比发行版新时（如 2025 年的 AX211 配 2020 年的 20.04），正确做法是换新内核或新发行版，而不是反复"装驱动"。
 
-**（4）Linux 硬件支持**
-驱动随内核发布，固件在 `linux-firmware` 包里。硬件比发行版新时，需要更高的内核版本，光"装驱动"往往无济于事——这是本次 Wi-Fi 问题的根因。
+**（4）VSCode 的 C++ 工具链**
+VSCode 只是编辑器：编译交给 `g++`（`tasks.json`），调试交给 `gdb`（`launch.json` 的 `cppdbg`），IntelliSense 由 `c_cpp_properties.json` 配置。
 
-**（5）VSCode 的 C++ 工具链**
-VSCode 只是编辑器：编译靠 `g++`（`tasks.json`），调试靠 `gdb`（`launch.json` 的 `cppdbg`），IntelliSense 靠 `c_cpp_properties.json`。
+**（5）Git 的三个区域**
+工作区 →（add）→ 暂存区 →（commit）→ 本地仓库 →（push）→ 远程仓库；`git branch -M main` 统一主分支名。
 
-**（6）Git 的三个区域**
-工作区 →（add）→ 暂存区 →（commit）→ 本地仓库 →（push）→ 远程仓库；`branch -M main` 统一主分支名。
-
-**（7）Markdown 报告规范**
-标题、代码块、图片、列表是最常用的四类语法；图片用相对路径，便于随仓库迁移。
+**（6）Markdown 报告规范**
+标题、代码块、图片、列表是最常用的四类语法；图片用相对路径便于随仓库迁移。
 
 ### 4.2 心得
 
-这次最大的体会是：**"有空间"和"能压缩"是两件事，"能装"和"能用"也是两件事**。前者靠 `defrag /A /V`、`fsutil querycluster` 这类工具一层层定位到卷尾的单个游戏文件；后者靠查 Intel 的内核支持表，才明白 Wi-Fi 不工作是 2025 年的网卡撞上 2020 年的内核，而不是设置问题。排错的关键是拿到证据，而不是反复试。
+这次最深的体会是「能用」比「装上了」更重要。实体双系统装完才发现无线网卡没有驱动——2025 年的网卡撞上 2020 年的内核，这不是配置问题，查 Intel 的内核支持表才确认无解。换成虚拟机后，网络、文件互通、快照回滚全部一步到位，对两个半月的项目来说反而更合适。
 
-另外，双系统的风险点几乎都在"看不见"的地方：快速启动的脏位、Secure Boot 的 MOK、ESP 的复用、GRUB 的扫描顺序。准备阶段做扎实，安装过程反而很顺。
+另一个收获是排查要有证据：D 盘 298 GB 却只能压 70 MB 这种反直觉现象，靠 `defrag /A /V`、`fsutil volume querycluster` 一层层定位到卷尾的单个游戏文件，才敢下结论。遇到 CDN 下载失败，绕道官方 deb 与 GitHub Release 离线安装，也比死等更有效。
 
 ---
 
 ## 参考资料
 
 - Ubuntu 20.04 下载：<https://releases.ubuntu.com/20.04/>
-- Ventoy：<https://www.ventoy.net/>
+- VirtualBox：<https://www.virtualbox.org/>
 - Intel 无线适配器 Linux 支持表：<https://www.intel.com/content/www/us/en/support/articles/000005511/wireless.html>
 - Git 官方文档：<https://git-scm.com/book/zh/v2>
 - Markdown 语法：<https://www.markdownguide.org/basic-syntax/>
